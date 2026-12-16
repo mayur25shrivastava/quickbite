@@ -1,0 +1,151 @@
+server:
+  port: 8087
+
+spring:
+  application:
+    name: ai-service
+  datasource:
+    url: ${AI_DB_URL:jdbc:postgresql://localhost:5432/ai_db}
+    username: ${POSTGRES_USER:quickbite}
+    password: ${POSTGRES_PASSWORD:}
+  flyway:
+    enabled: true
+    placeholder-replacement: false   # V4 seeds JSON inside $j$ quotes: Flyway must not read "${" in it as a placeholder
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 1s                   # a slow or dead Redis must not hang a chat request: cache and limits fail open
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    template:
+      observation-enabled: true     # producer span + traceparent header on every send
+    listener:
+      observation-enabled: true     # consumer span, child of the producer span, around every @KafkaListener
+    producer:                       # publishes through the outbox and to the retry and dead-letter topics
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 3000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 6000
+    consumer:
+      group-id: ai-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    admin:
+      properties:
+        request.timeout.ms: 5000
+        default.api.timeout.ms: 5000
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:}          # required, same value as auth-service; at least 32 characters
+    issuer: ${JWT_ISSUER:quickbite-auth}
+  outbox:
+    enabled: true                   # review.submitted and ai.review.analyzed are published through the transactional outbox
+    poll-interval-ms: 500
+    batch-size: 50
+    send-timeout: PT5S
+
+ai:
+  # Which model family answers: mock | openai | anthropic | ollama. "mock" needs no key and no network (the default).
+  provider: ${AI_PROVIDER:mock}
+  # Embeddings can come from another provider. Anthropic has no embeddings API, so with AI_PROVIDER=anthropic this MUST be set.
+  embedding-provider: ${AI_EMBEDDING_PROVIDER:}
+  # Size of the vectors. The database column is vector(256): changing this needs a new migration and a full re-index.
+  embedding-dimensions: 256
+  openai:
+    api-key: ${OPENAI_API_KEY:}
+    base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+    model: ${AI_OPENAI_MODEL:gpt-4o-mini}
+    embedding-model: ${AI_OPENAI_EMBEDDING_MODEL:text-embedding-3-small}
+  anthropic:
+    api-key: ${ANTHROPIC_API_KEY:}
+    base-url: ${ANTHROPIC_BASE_URL:https://api.anthropic.com}
+    model: ${AI_ANTHROPIC_MODEL:claude-haiku-5-5}
+  ollama:
+    base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+    model: ${AI_OLLAMA_MODEL:llama3.2}
+    embedding-model: ${AI_OLLAMA_EMBEDDING_MODEL:nomic-embed-text}   # must support 256 dimensions (nomic-embed-text v1.5 does)
+  http:
+    connect-timeout: PT3S
+    read-timeout: PT20S             # a hung provider must not hold a request thread longer than this
+  chat:
+    max-message-length: 500
+    max-attempts: 2                 # 1 try + 1 retry for transient provider errors
+    retry-backoff: PT0.3S
+    cache-ttl: PT24H                # answers are cached by prompt version + question + the exact context used
+    top-k: 4                        # chunks put in the prompt
+    min-score: 0.15                 # cosine similarity below this is "not relevant"
+    max-output-tokens: 400
+    temperature: 0.2
+    prompt-name: rag-answer         # the ACTIVE version of this prompt is used (table prompt_templates)
+  structured:
+    max-attempts: 3                 # model calls per item when the answer is not valid JSON (then the rule-based fallback is used)
+    max-output-tokens: 300
+    temperature: 0.0
+    review-prompt-name: review-analysis
+    ticket-prompt-name: ticket-triage
+    rerank-prompt-name: recommend-rerank
+  support:
+    confidence-threshold: 0.7      # below this the model is not trusted to answer a ticket: a human takes over
+    max-tickets-per-hour: 10       # per user (each ticket costs a model call)
+    max-reply-length: 400
+  recommend:
+    pool-size: 10                  # candidates the model may rerank (picked by a deterministic score first)
+    default-limit: 5
+    max-limit: 10
+    history-size: 20
+    prompt-history-size: 10
+    catalog-size: 500
+  limits:
+    chat-per-minute: 10             # per user; fixed window in Redis
+  ingestion:
+    chunk-max-chars: 500
+    chunk-overlap-chars: 80
+  # Prices in US dollars per million tokens, for the cost column of llm_calls. Models that are not listed cost 0.
+  pricing:
+    - { model: mock-llm, input-per-million: 1.0, output-per-million: 2.0 }   # fake prices, to make cost tracking visible
+    - { model: mock-embedding, input-per-million: 0.1, output-per-million: 0.0 }
+    - { model: gpt-4o-mini, input-per-million: 0.15, output-per-million: 0.60 }
+    - { model: text-embedding-3-small, input-per-million: 0.02, output-per-million: 0.0 }
+    - { model: claude-haiku-5-5, input-per-million: 1.0, output-per-million: 5.0 }   # check the current price list
+  order-service:
+    base-url: ${ORDER_SERVICE_URL:http://localhost:8083}
+    connect-timeout: PT1S
+    read-timeout: PT2S
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}      # becomes the "application" label of every series
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true                 # histogram buckets, so p95/p99 can be computed in Prometheus
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}   # 1.0 = trace everything (fine for a demo); 0 = no spans are exported
+  otlp:
+    tracing:
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+  observations:
+    enable:
+      tasks:
+        scheduled:
+          execution: false      # the outbox poller runs twice a second: it would bury every real trace in noise
+      spring:
+        security: false         # one span per security filter and request is too much detail here
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}]"

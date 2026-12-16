@@ -1,0 +1,83 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: payment-service
+  datasource:
+    url: ${PAYMENT_DB_URL:jdbc:postgresql://localhost:5432/payment_db}
+    username: ${POSTGRES_USER:quickbite}
+    password: ${POSTGRES_PASSWORD:}
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    template:
+      observation-enabled: true     # producer span + traceparent header on every send
+    listener:
+      observation-enabled: true     # consumer span, child of the producer span, around every @KafkaListener
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 3000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 6000
+    consumer:
+      group-id: payment-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    admin:
+      properties:
+        request.timeout.ms: 5000
+        default.api.timeout.ms: 5000
+
+app:
+  saga:
+    mode: ${SAGA_MODE:choreography}   # choreography | orchestration. MUST be the same in order, catalog and payment service
+  outbox:
+    enabled: true
+    poll-interval-ms: 500
+    batch-size: 50
+    send-timeout: PT5S
+  resilience:
+    gateway:                        # protection around the payment provider (Resilience4j); retries are Kafka retry topics
+      failure-rate-threshold: 50
+      window-size: 20
+      minimum-calls: 10
+      open-duration: PT15S
+      half-open-calls: 3
+      max-concurrent-calls: 10
+  payment:
+    mock:
+      slow-latency: PT1S            # how long the "tok_slow" test token takes to answer
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}      # becomes the "application" label of every series
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true                 # histogram buckets, so p95/p99 can be computed in Prometheus
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}   # 1.0 = trace everything (fine for a demo); 0 = no spans are exported
+  otlp:
+    tracing:
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+  observations:
+    enable:
+      tasks:
+        scheduled:
+          execution: false      # the outbox poller runs twice a second: it would bury every real trace in noise
+      spring:
+        security: false         # one span per security filter and request is too much detail here
+  endpoint:
+    health:
+      probes:
+        enabled: true

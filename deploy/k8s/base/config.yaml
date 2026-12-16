@@ -1,0 +1,23 @@
+# Non-secret settings. Secrets (passwords, JWT secret, API keys) live in the Secret "quickbite-secrets",
+# which is NOT in this repository: see deploy/k8s/README.md and secrets.env.example.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: quickbite-config
+  labels:
+    app.kubernetes.io/part-of: quickbite
+data:
+  POSTGRES_USER: "quickbite"
+  JWT_ISSUER: "quickbite-auth"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+  REDIS_HOST: "redis"
+  SAGA_MODE: "choreography"
+  SAGA_STEP_TIMEOUT: "PT60S"
+  TRACKING_SIMULATOR_ENABLED: "true"
+  RATE_LIMIT_ENABLED: "true"
+  CORS_ALLOWED_ORIGINS: "http://localhost:5173"
+  AI_PROVIDER: "mock"
+  AI_EMBEDDING_PROVIDER: ""
+  OLLAMA_BASE_URL: "http://ollama:11434"
+  TRACING_SAMPLING_PROBABILITY: "0"
+  OTLP_TRACING_ENDPOINT: "http://otel-collector:4318/v1/traces"

@@ -1,0 +1,78 @@
+server:
+  port: 8086
+
+spring:
+  application:
+    name: notification-service
+  datasource:
+    url: ${NOTIFICATION_DB_URL:jdbc:postgresql://localhost:5432/notification_db}
+    username: ${POSTGRES_USER:quickbite}
+    password: ${POSTGRES_PASSWORD:}
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    template:
+      observation-enabled: true     # producer span + traceparent header on every send
+    listener:
+      observation-enabled: true     # consumer span, child of the producer span, around every @KafkaListener
+    producer:                       # only used to publish to the retry and dead-letter topics
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 3000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 6000
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    admin:
+      properties:
+        request.timeout.ms: 5000
+        default.api.timeout.ms: 5000
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:}          # required, same value as auth-service; at least 32 characters
+    issuer: ${JWT_ISSUER:quickbite-auth}
+  outbox:
+    enabled: false                  # pure consumer: nothing is published, so the outbox poller stays idle
+  notification:
+    dispatch-interval-ms: 1000      # how often pending notifications are handed to their channel
+    batch-size: 50
+    max-attempts: 5                 # a notification whose channel keeps failing becomes FAILED
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}      # becomes the "application" label of every series
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true                 # histogram buckets, so p95/p99 can be computed in Prometheus
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}   # 1.0 = trace everything (fine for a demo); 0 = no spans are exported
+  otlp:
+    tracing:
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+  observations:
+    enable:
+      tasks:
+        scheduled:
+          execution: false      # the outbox poller runs twice a second: it would bury every real trace in noise
+      spring:
+        security: false         # one span per security filter and request is too much detail here
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}]"

@@ -1,0 +1,29 @@
+# OpenTelemetry Collector: receives spans from the services (OTLP) and forwards them to Jaeger.
+# Why a collector and not "services -> Jaeger" directly: the services only know one stable endpoint; batching, retries,
+# sampling and the choice of backend (Jaeger, Tempo, a vendor) are changed here without touching any service.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+  batch: {}
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/jaeger]

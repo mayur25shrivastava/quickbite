@@ -1,0 +1,23 @@
+# Build output
+target/
+build/
+out/
+
+# Node
+node_modules/
+dist/
+
+# Secrets and local config
+.env
+*.pem
+*.p12
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Logs
+*.log
+secrets.env

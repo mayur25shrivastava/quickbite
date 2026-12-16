@@ -1,0 +1,83 @@
+server:
+  port: 8088
+
+spring:
+  application:
+    name: search-service
+  datasource:
+    url: ${SEARCH_DB_URL:jdbc:postgresql://localhost:5432/search_db}
+    username: ${POSTGRES_USER:quickbite}
+    password: ${POSTGRES_PASSWORD:}
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    template:
+      observation-enabled: true     # producer span + traceparent header on every send (retry / dead-letter topics)
+    listener:
+      observation-enabled: true     # consumer span, child of the producer span, around every @KafkaListener
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 3000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 6000
+    consumer:
+      group-id: search-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    admin:
+      properties:
+        request.timeout.ms: 5000
+        default.api.timeout.ms: 5000
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:}          # required, same value as auth-service; at least 32 characters
+    issuer: ${JWT_ISSUER:quickbite-auth}
+  outbox:
+    enabled: false                  # pure consumer: nothing is published
+
+search:
+  embedding-dimensions: 256         # the database column is vector(256): changing this needs a migration and a full re-index
+  default-limit: 10
+  max-limit: 50
+  max-query-length: 200
+  candidates: 50                    # how many hits each of the two searches (text, vector) contributes before fusion
+  rrf-k: 60                         # reciprocal rank fusion constant: score = sum of 1 / (k + rank)
+  min-similarity: 0.2               # cosine similarity below this is "not related" and is dropped from the vector side
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}      # becomes the "application" label of every series
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+  otlp:
+    tracing:
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+  observations:
+    enable:
+      tasks:
+        scheduled:
+          execution: false
+      spring:
+        security: false
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}]"

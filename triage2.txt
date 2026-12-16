@@ -1,0 +1,16 @@
+
+== files ==
+True
+      # CORS is answered by CorsConfig (a CorsWebFilter), not by globalcors.
+== ai root cause ==
+== search prometheus ==
+Expected status code <200> but was <404>.
+== order prometheus ==
+# HELP jvm_memory_used_bytes The amount of used memory
+# TYPE jvm_memory_used_bytes gauge
+jvm_memory_used_bytes{application="order-service",area="heap",id="G1 Eden Space"} 8388608.0
+jvm_memory_used_bytes{application="order-service",area="heap",id="G1 Old Gen"} 1.09028016E8
+jvm_memory_used_bytes{application="order-service",area="heap",id="G1 Survivor Space"} 8230656.0
+jvm_memory_used_bytes{application="order-service",area="nonheap",id="CodeHeap 'non-nmethods'"} 3458048.0
+jvm_memory_used_bytes{application="order-service",area="nonheap",id="CodeHeap 'non-profiled nmethods'"} 1.1513984E7
+jvm_memory_used_bytes{application="order-service",area="nonheap",id="CodeHeap 'profiled nmethods'"} 3.2400128E7

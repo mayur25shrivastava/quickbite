@@ -1,0 +1,5 @@
+# Active when SPRING_PROFILES_ACTIVE=docker: JSON logs, ready for the log pipeline added in the observability phase.
+logging:
+  structured:
+    format:
+      console: logstash

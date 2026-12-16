@@ -1,0 +1,6 @@
+# Active when SPRING_PROFILES_ACTIVE=docker: JSON logs (Spring Boot 3.4 structured logging),
+# ready for the log pipeline added in the observability phase. MDC values such as correlationId are included.
+logging:
+  structured:
+    format:
+      console: logstash

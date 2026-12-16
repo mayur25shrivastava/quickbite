@@ -1,0 +1,54 @@
+// Grafana Alloy reads the logs of the QuickBite containers from the Docker socket and sends them to Loki.
+// (Alloy replaces Promtail, which reached end of life in March 2026.)
+
+// 1. Find the containers.
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+// 2. Keep only the QuickBite services and name the stream after the docker compose service.
+discovery.relabel "services" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "api-gateway|auth-service|catalog-service|order-service|payment-service|delivery-service|notification-service|ai-service|search-service"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service_name"
+  }
+}
+
+// 3. Read their logs.
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.services.output
+  labels     = { platform = "docker" }
+  forward_to = [loki.process.json_logs.receiver]
+}
+
+// 4. The services log JSON in the docker profile (Spring Boot "logstash" format). Turn the log level into a label, so
+//    {level="ERROR"} is a cheap query. Everything else (correlationId, logger_name, message, traceId later) stays in
+//    the JSON body and is found with a filter such as  |= "<correlation id>"  or  | json | correlationId="...".
+//    Do not turn ids into labels: every different value would create a new stream (high cardinality).
+loki.process "json_logs" {
+  forward_to = [loki.write.local.receiver]
+
+  stage.json {
+    expressions = { level = "level" }
+  }
+
+  stage.labels {
+    values = { level = "level" }
+  }
+}
+
+// 5. Send to Loki.
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

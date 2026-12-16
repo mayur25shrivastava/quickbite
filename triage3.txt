@@ -1,0 +1,23 @@
+
+== ai: flyway fix applied? ==
+    placeholder-replacement: false   # V4 seeds JSON inside $j$ quotes: Flyway must not read "${" in it as a placeholder
+== ai: root cause ==
+Caused by: org.springframework.beans.factory.UnsatisfiedDependencyException: Error creating bean with name 'chatService' defined in file [F:\quickbite\ai-service\target\classes\com\quickbite\ai\rag\ChatService.class]: Unsatisfied dependency expressed through constructor parameter 5: Error creating bean with name 'chatRateLimiter' defined in file [F:\quickbite\ai-service\target\classes\com\quickbite\ai\limits\ChatRateLimiter.class]: Failed to inst
+Caused by: org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'chatRateLimiter' defined in file [F:\quickbite\ai-service\target\classes\com\quickbite\ai\limits\ChatRateLimiter.class]: Failed to instantiate [com.quickbite.ai.limits.ChatRateLimiter]: No default constructor found
+Caused by: org.springframework.beans.BeanInstantiationException: Failed to instantiate [com.quickbite.ai.limits.ChatRateLimiter]: No default constructor found
+Caused by: java.lang.NoSuchMethodException: com.quickbite.ai.limits.ChatRateLimiter.<init>()
+== order OutboxIT ==
+Caused by: org.testcontainers.containers.ContainerLaunchException: Container startup failed for image postgres:16-alpine
+Caused by: org.rnorth.ducttape.RetryCountExceededException: Retry limit hit with exception
+Caused by: org.testcontainers.containers.ContainerLaunchException: Could not create/start container
+Caused by: org.testcontainers.containers.ContainerLaunchException: Timed out waiting for log output matching '.*database system is ready to accept connections.*\s'
+java.lang.NoClassDefFoundError: Could not initialize class com.quickbite.orders.infrastructure.OutboxIT
+Caused by: java.lang.ExceptionInInitializerError: Exception org.testcontainers.containers.ContainerLaunchException: Container startup failed for image postgres:16-alpine [in thread "main"]
+== delivery SseTrackingIT ==
+org.awaitility.core.ConditionTimeoutException: Condition with Lambda expression in com.quickbite.delivery.api.SseTrackingIT was not fulfilled within 1 minutes.
+org.awaitility.core.ConditionTimeoutException: Condition with Lambda expression in com.quickbite.delivery.api.SseTrackingIT was not fulfilled within 1 minutes.
+org.awaitility.core.ConditionTimeoutException: Condition with Lambda expression in com.quickbite.delivery.api.SseTrackingIT was not fulfilled within 1 minutes.
+org.awaitility.core.ConditionTimeoutException: Condition with Lambda expression in com.quickbite.delivery.api.SseTrackingIT was not fulfilled within 1 minutes.
+org.awaitility.core.ConditionTimeoutException: Condition with Lambda expression in com.quickbite.delivery.api.SseTrackingIT was not fulfilled within 1 minutes.
+org.awaitility.core.ConditionTimeoutException: Condition with Lambda expression in com.quickbite.delivery.api.SseTrackingIT was not fulfilled within 1 minutes.
+org.awaitility.core.ConditionTimeoutException: Condition with Lambda expression in com.quickbite.delivery.api.SseTrackingIT was not fulfilled within 1 minutes.

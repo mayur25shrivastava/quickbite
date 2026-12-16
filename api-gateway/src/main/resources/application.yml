@@ -1,0 +1,126 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  reactor:
+    context-propagation: auto       # needed so the trace context survives the thread hops of the reactive gateway
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  cloud:
+    gateway:
+      default-filters:
+        # If a downstream service also sets CORS headers, keep only one copy.
+        - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials
+      # CORS is answered by CorsConfig (a CorsWebFilter), not by globalcors.
+      routes:
+        # More routes are added in later phases (delivery, search, ai). All /api/orders/** routes require a token (none is public).
+        # Note: there is deliberately NO route for /internal/** (service-to-service APIs): the outside world cannot reach it.
+        - id: auth-service
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: auth
+                fallbackUri: forward:/fallback/auth
+          uri: ${AUTH_SERVICE_URL:http://localhost:8081}
+          predicates:
+            - Path=/api/auth/**
+        - id: catalog-service
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: catalog
+                fallbackUri: forward:/fallback/catalog
+          uri: ${CATALOG_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/catalog/**
+        - id: order-service
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: orders
+                fallbackUri: forward:/fallback/orders
+          uri: ${ORDER_SERVICE_URL:http://localhost:8083}
+          predicates:
+            - Path=/api/orders/**
+        - id: delivery-service
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: delivery
+                fallbackUri: forward:/fallback/delivery
+          uri: ${DELIVERY_SERVICE_URL:http://localhost:8085}
+          predicates:
+            - Path=/api/delivery/**
+        # Live tracking (SSE). Deliberately NO CircuitBreaker filter here: its 10 s time limiter would cut a stream
+        # that is meant to stay open for minutes. A dead stream is detected by the client, which reconnects.
+        - id: tracking
+          uri: ${DELIVERY_SERVICE_URL:http://localhost:8085}
+          predicates:
+            - Path=/api/tracking/**
+        - id: notification-service
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: notifications
+                fallbackUri: forward:/fallback/notifications
+          uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8086}
+          predicates:
+            - Path=/api/notifications/**
+        # AI chat. Deliberately NO CircuitBreaker filter: its 10 s time limit is shorter than a slow model may need, and the
+        # ai-service already has its own timeouts, retries and fallback answer (a gateway fallback would hide the useful one).
+        - id: ai-service
+          uri: ${AI_SERVICE_URL:http://localhost:8087}
+          predicates:
+            - Path=/api/ai/**
+        # Dish search (hybrid full-text + vector). Public, like the menus it searches. No CircuitBreaker: a down service already gives the gateway's own 503.
+        - id: search-service
+          uri: ${SEARCH_SERVICE_URL:http://localhost:8088}
+          predicates:
+            - Path=/api/search/**
+
+app:
+  rate-limit:                       # token bucket per user / IP, state in Redis
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    capacity: 20                    # burst
+    refill-per-second: 10           # steady rate
+    auth-capacity: 20               # /api/auth/**: login brute-force protection, per IP (burst of 20, then 1 per second)
+    auth-refill-per-second: 1
+  jwt:
+    secret: ${JWT_SECRET:}          # required, same value as auth-service; at least 32 characters
+    issuer: ${JWT_ISSUER:quickbite-auth}
+
+management:
+  health:
+    redis:
+      enabled: false                # the rate limiter fails open, so a Redis outage must not mark the gateway unhealthy
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}      # becomes the "application" label of every series
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true                 # histogram buckets, so p95/p99 can be computed in Prometheus
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}   # 1.0 = trace everything (fine for a demo); 0 = no spans are exported
+  otlp:
+    tracing:
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+  observations:
+    enable:
+      tasks:
+        scheduled:
+          execution: false      # the outbox poller runs twice a second: it would bury every real trace in noise
+      spring:
+        security: false         # one span per security filter and request is too much detail here
+  endpoint:
+    health:
+      probes:
+        enabled: true

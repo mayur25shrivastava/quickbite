@@ -1,0 +1,101 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: catalog-service
+  datasource:
+    url: ${CATALOG_DB_URL:jdbc:postgresql://localhost:5432/catalog_db}
+    username: ${POSTGRES_USER:quickbite}
+    password: ${POSTGRES_PASSWORD:}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s            # a slow or dead Redis must not hang requests; the cache falls back to the database
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate     # schema is owned by Flyway; Hibernate only checks it matches the entities
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    template:
+      observation-enabled: true     # producer span + traceparent header on every send
+    listener:
+      observation-enabled: true     # consumer span, child of the producer span, around every @KafkaListener
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 3000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 6000
+    consumer:
+      group-id: catalog-stock
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    admin:
+      properties:
+        request.timeout.ms: 5000
+        default.api.timeout.ms: 5000
+
+app:
+  saga:
+    mode: ${SAGA_MODE:choreography}   # choreography | orchestration. MUST be the same in order, catalog and payment service
+  jwt:
+    secret: ${JWT_SECRET:}          # required, same value as auth-service; at least 32 characters
+    issuer: ${JWT_ISSUER:quickbite-auth}
+  internal:
+    api-key: ${INTERNAL_API_KEY:}   # protects /internal/**; if empty, every internal call is rejected
+  cache:
+    restaurant-ttl: PT10M
+    menu-ttl: PT5M
+    negative-ttl: PT30S             # how long "this id does not exist" is remembered
+    load-lock-lease: PT5S           # max time one caller may hold the "I am loading this key" lock
+    load-wait: PT1S                 # how long other callers wait for that loader before loading themselves
+  inventory:
+    lock-wait: PT5S                 # how long a reservation waits for the item lock
+    lock-lease: PT10S               # auto-expiry of the item lock if the holder dies
+    max-retries: 5                  # optimistic-lock retries per operation
+
+  outbox:
+    enabled: true
+    poll-interval-ms: 500
+    batch-size: 50
+    send-timeout: PT5S
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}      # becomes the "application" label of every series
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true                 # histogram buckets, so p95/p99 can be computed in Prometheus
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}   # 1.0 = trace everything (fine for a demo); 0 = no spans are exported
+  otlp:
+    tracing:
+      endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+  observations:
+    enable:
+      tasks:
+        scheduled:
+          execution: false      # the outbox poller runs twice a second: it would bury every real trace in noise
+      spring:
+        security: false         # one span per security filter and request is too much detail here
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}]"

@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+powershell.exe -NoProfile -Command "[guid]::NewGuid().ToString()" | tr -d '\r'

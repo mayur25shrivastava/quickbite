@@ -1,0 +1,123 @@
+# Alert rules. They are evaluated by Prometheus; with no Alertmanager configured they show up on the Alerts page of
+# Prometheus (http://localhost:9090/alerts) and in Grafana. Add an Alertmanager to get notifications.
+groups:
+  - name: quickbite-availability
+    rules:
+      - alert: ServiceDown
+        expr: up{job="quickbite-services"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} is down"
+          description: "Prometheus could not scrape {{ $labels.service }} ({{ $labels.instance }}) for 1 minute."
+
+  - name: quickbite-http
+    rules:
+      - alert: HighErrorRate
+        # More than 5% of the requests of a service fail with 5xx, with at least 1 request every 10 seconds (so one
+        # failed request in a quiet period does not page anybody).
+        expr: >-
+          sum by (application) (rate(http_server_requests_seconds_count{status=~"5..", uri!~"/actuator.*"}[5m]))
+          / sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[5m])) > 0.05
+          and sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.application }}: more than 5% of requests fail"
+          description: "5xx ratio is {{ $value | humanizePercentage }} over the last 5 minutes."
+
+      - alert: HighLatencyP95
+        # Streams (SSE) are open for minutes by design and would make the p95 meaningless, so they are left out.
+        expr: >-
+          histogram_quantile(0.95, sum by (application, le)
+          (rate(http_server_requests_seconds_bucket{uri!~"/actuator.*|.*/stream"}[5m]))) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }}: p95 latency above 1 second"
+          description: "p95 is {{ $value | humanizeDuration }} over the last 5 minutes."
+
+  - name: quickbite-messaging
+    rules:
+      - alert: DeadLetterMessages
+        # A message in a dead-letter topic means an event could not be processed after all retries: a person must look.
+        expr: sum by (application, consumer) (increase(dlq_messages_total[10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }}: events reached the dead-letter topic ({{ $labels.consumer }})"
+          description: "{{ $value }} message(s) in the last 10 minutes. Search the logs for DEAD LETTER."
+
+      - alert: OutboxBacklog
+        expr: outbox_pending > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }}: {{ $value }} events are waiting in the outbox"
+          description: "Events are written but not reaching Kafka. Is Kafka down?"
+
+      - alert: OutboxPublishFailures
+        expr: sum by (application) (increase(outbox_failures_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }}: publishing to Kafka keeps failing"
+
+      - alert: KafkaConsumerLag
+        expr: max by (application) (kafka_consumer_fetch_manager_records_lag_max) > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }}: a Kafka consumer is {{ $value }} messages behind"
+
+      - alert: OrderFailureRatioHigh
+        # Saga outcomes: of all orders that reached an end state (confirmed, rejected or cancelled), more than 30% failed.
+        expr: >-
+          sum(increase(outbox_published_total{application="order-service", topic=~"order.order.(cancelled|rejected).v1"}[15m]))
+          / clamp_min(sum(increase(outbox_published_total{application="order-service",
+          topic=~"order.order.(confirmed|cancelled|rejected).v1"}[15m])), 1) > 0.3
+          and sum(increase(outbox_published_total{application="order-service",
+          topic=~"order.order.(confirmed|cancelled|rejected).v1"}[15m])) >= 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 30% of the orders end rejected or cancelled"
+          description: "Check stock, payments and the circuit breakers."
+
+  - name: quickbite-resilience
+    rules:
+      - alert: CircuitBreakerOpen
+        expr: resilience4j_circuitbreaker_state{state="open"} == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.application }}: circuit breaker {{ $labels.name }} is open"
+          description: "Calls through this breaker are being rejected without trying."
+
+      - alert: RateLimitRejectionsHigh
+        expr: sum by (scope) (rate(ratelimit_rejected_total[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Gateway is rejecting more than 5 requests per second (scope {{ $labels.scope }})"
+          description: "Either a client misbehaves (scope auth: brute force?) or the limits are too low."
+
+      - alert: CacheHitRatioLow
+        expr: >-
+          sum(rate(cache_requests_total{result="hit"}[10m]))
+          / clamp_min(sum(rate(cache_requests_total{result=~"hit|miss"}[10m])), 0.001) < 0.5
+          and sum(rate(cache_requests_total{result=~"hit|miss"}[10m])) > 0.5
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "Catalog cache hit ratio is below 50%"

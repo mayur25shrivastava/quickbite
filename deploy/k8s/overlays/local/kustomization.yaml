@@ -1,0 +1,26 @@
+# For a laptop cluster (kind, minikube, Docker Desktop): smaller resource requests, images tagged "local".
+#   docker compose build            (or docker build ... -t quickbite/<service>:local, see ../../README.md)
+#   kind load docker-image quickbite/auth-service:local ...
+#   kubectl apply -k deploy/k8s/overlays/local
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - { name: quickbite/auth-service, newTag: local }
+  - { name: quickbite/catalog-service, newTag: local }
+  - { name: quickbite/order-service, newTag: local }
+  - { name: quickbite/payment-service, newTag: local }
+  - { name: quickbite/delivery-service, newTag: local }
+  - { name: quickbite/notification-service, newTag: local }
+  - { name: quickbite/ai-service, newTag: local }
+  - { name: quickbite/search-service, newTag: local }
+  - { name: quickbite/api-gateway, newTag: local }
+  - { name: quickbite/frontend, newTag: local }
+patches:
+  # Nine JVMs on one laptop: ask for less than the base does (limits stay, so a runaway process is still contained).
+  - target: { kind: Deployment, labelSelector: "quickbite/runtime=jvm" }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests
+        value: { cpu: 100m, memory: 320Mi }

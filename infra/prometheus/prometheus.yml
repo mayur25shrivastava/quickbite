@@ -1,0 +1,22 @@
+# Prometheus for the local QuickBite stack (docker compose --profile observability up -d).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  # Every QuickBite service exposes /actuator/prometheus. The list of targets is in targets/*.yml, so switching between
+  # "services run in docker compose" and "services run on my machine with mvn spring-boot:run" means swapping one file
+  # (see targets/host.yml.example).
+  - job_name: quickbite-services
+    metrics_path: /actuator/prometheus
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets/*.yml
+        refresh_interval: 30s
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
